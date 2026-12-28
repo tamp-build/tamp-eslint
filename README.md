@@ -1,10 +1,10 @@
 # Tamp.Eslint.V9
 
-> Tamp wrapper for the ESLint v9 CLI. Pattern + style + best-practice linter for TypeScript and JavaScript. Emits SARIF via `@microsoft/eslint-formatter-sarif` for the Tamp.Sarif ingest chain. Smart binary resolution: project-local → pnpm exec → npm exec → global PATH → pre-flight skip.
+> Tamp wrapper for the ESLint v9 CLI. Pattern + style + best-practice linter for TypeScript and JavaScript. Emits SARIF via `@microsoft/eslint-formatter-sarif` for the Tamp.Sarif ingest chain. Smart binary resolution: project-local → global PATH → pre-flight skip.
 
 | Package | Status |
 |---|---|
-| `Tamp.Eslint.V9` | 0.1.0 (initial) |
+| `Tamp.Eslint.V9` | 0.3.0 |
 
 ## Install
 
@@ -12,7 +12,7 @@
 dotnet add package Tamp.Eslint.V9
 ```
 
-Multi-targets net8 / net9 / net10. The wrapper itself is .NET; it shells out to the ESLint CLI which lives in your project (or globally). See [Binary resolution](#binary-resolution) for how the wrapper finds it.
+Multi-targets net10 / net11. The wrapper itself is .NET; it shells out to the ESLint CLI which lives in your project (or globally). See [Binary resolution](#binary-resolution) for how the wrapper finds it.
 
 ## Why this exists (and what the existing scanners miss)
 
@@ -86,11 +86,11 @@ Out of scope for v1 (file as follow-up tickets if adopters ask):
 
 ESLint isn't shipped through `dotnet tool` or any Tamp-native install attribute. The wrapper resolves the binary at `Scan(...)` time in priority order:
 
-1. **Project-local** — `{WorkingDirectory}/node_modules/.bin/eslint` (or `eslint.cmd` on Windows). Preferred because the project's exact pinned ESLint + plugin versions run.
-2. **pnpm exec** — `pnpm exec eslint -- ...`. Used when `pnpm-lock.yaml` or `pnpm-workspace.yaml` is present at `WorkingDirectory` AND `pnpm` is on `PATH`.
-3. **npm exec** — `npm exec eslint -- ...`. Used when `package-lock.json` is present at `WorkingDirectory` AND `npm` is on `PATH`.
-4. **Global** — `eslint` on `PATH`.
-5. **Not found** — `ToCommandPlan()` throws `InvalidOperationException` with an actionable message.
+1. **Project-local** — `node_modules/.bin/eslint` (`eslint.cmd` on Windows) in `WorkingDirectory`, then in each directory above it, so an ESLint hoisted to a workspace root is found from a sub-package. Preferred because the project's exact pinned ESLint + plugin versions run.
+2. **Global** — `eslint` on `PATH`.
+3. **Not found** — `ToCommandPlan()` throws `InvalidOperationException` with an actionable message.
+
+Only an installed binary counts, so install the project's packages (`npm ci`, `pnpm install`) before the scan. A lockfile alone does not make ESLint available, and the wrapper never lets `npm exec` download it. Yarn Plug'n'Play projects have no `node_modules/.bin`; use an [explicit binary](#overriding-resolution-explicitly) there.
 
 ### Pre-flighting (skip when not installed)
 
