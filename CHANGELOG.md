@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-28 - `IsAvailable` means ESLint is installed
+
+### Fixed
+
+- **`EslintBinaryResolver.IsAvailable` is false when ESLint is not installed** ([#18](https://github.com/tamp-build/tamp-eslint/issues/18)). A lockfile plus `npm` or `pnpm` on `PATH` was enough to make it true, with or without ESLint. The scan then failed to start on Windows; on Linux, `npm exec` downloaded the latest ESLint (10.17.0, also where `package.json` asks for 9), and `pnpm exec` failed. This affected npm and pnpm projects scanned before their packages were installed, or that do not use ESLint.
+- **ESLint in a workspace root is found from a sub-package** ([#18](https://github.com/tamp-build/tamp-eslint/issues/18)). `node_modules/.bin` is now looked for in the working directory and then in each directory above it.
+
+### Changed
+
+- **Only an installed binary resolves**: `node_modules/.bin`, then `PATH`. The `pnpm exec` and `npm exec` fallbacks are gone. **If your build relied on `npm exec` downloading ESLint, add `eslint` to `devDependencies` and install before the scan;** without that, `IsAvailable` is now false and `Eslint.Scan` throws. **If your target skips the scan when `IsAvailable` is false, check that it still runs where you expect it to.** `EslintResolutionSource.Pnpm` and `.Npm` stay for resolutions you build yourself; the `PrefixArguments` documentation gives the prefixes that work.
+
 ## [0.2.0] - 2026-11-20 - .NET 11 in, .NET 8 and .NET 9 out
 
 ### Changed

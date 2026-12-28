@@ -3,7 +3,7 @@ namespace Tamp.Eslint.V9;
 /// <summary>
 /// Tamp wrapper for the <c>eslint</c> CLI (ESLint v9). Builds <see cref="CommandPlan"/>
 /// instances for the <c>scan</c> verb (default — lint files / directories) with smart
-/// binary resolution (project-local → pnpm/npm exec → global PATH).
+/// binary resolution (project-local → global PATH).
 /// </summary>
 /// <remarks>
 /// <para>

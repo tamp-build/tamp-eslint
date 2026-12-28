@@ -72,7 +72,7 @@ public sealed class EslintBinaryResolverTests : IDisposable
     }
 
     [Fact]
-    public void ProjectLocal_Beats_PnpmExec_When_Both_Available()
+    public void ProjectLocal_Resolves_In_A_Pnpm_Project_Too()
     {
         var project = MakeProject("local-and-pnpm");
         Directory.CreateDirectory(Path.Combine(project, "node_modules", ".bin"));
@@ -92,90 +92,100 @@ public sealed class EslintBinaryResolverTests : IDisposable
         Assert.Equal(localBin, resolved.Executable);
     }
 
-    // ---- pnpm exec resolution ----
+    // ---- Hoisted workspace: the binary is in a directory above the scanned package ----
 
-    [Fact]
-    public void Resolves_Pnpm_Exec_When_pnpm_lock_And_pnpm_On_PATH()
+    private static string PutLocalEslint(string project)
     {
-        var project = MakeProject("pnpm-project");
-        File.WriteAllText(Path.Combine(project, "pnpm-lock.yaml"), "lockfileVersion: '6.0'");
-
-        var pathStub = MakeProject("path-stub-pnpm-2");
-        var pnpmBin = PutExecutable(pathStub, PnpmName);
-        Environment.SetEnvironmentVariable("PATH", pathStub);
-
-        var resolved = EslintBinaryResolver.TryResolve(project);
-
-        Assert.NotNull(resolved);
-        Assert.Equal(EslintResolutionSource.Pnpm, resolved!.Source);
-        Assert.Equal(pnpmBin, resolved.Executable);
-        Assert.Equal(new[] { "exec", "eslint", "--" }, resolved.PrefixArguments.ToArray());
+        var bin = Path.Combine(project, "node_modules", ".bin");
+        Directory.CreateDirectory(bin);
+        var path = Path.Combine(bin, BinaryName);
+        File.WriteAllText(path, "fake");
+        return path;
     }
 
     [Fact]
-    public void Resolves_Pnpm_Exec_From_pnpm_workspace_Yaml_Marker_Too()
+    public void Resolves_ProjectLocal_From_The_Workspace_Root_Before_Global()
     {
-        var project = MakeProject("pnpm-workspace");
-        File.WriteAllText(Path.Combine(project, "pnpm-workspace.yaml"), "packages:\n  - 'packages/*'");
+        var root = MakeProject("workspace");
+        var rootBin = PutLocalEslint(root);
+        var package = MakeProject(Path.Combine("workspace", "packages", "web"));
 
-        var pathStub = MakeProject("path-stub-pnpm-3");
-        PutExecutable(pathStub, PnpmName);
+        var pathStub = MakeProject("path-stub-global-and-hoisted");
+        PutExecutable(pathStub, BinaryName);
         Environment.SetEnvironmentVariable("PATH", pathStub);
 
-        var resolved = EslintBinaryResolver.TryResolve(project);
-        Assert.Equal(EslintResolutionSource.Pnpm, resolved!.Source);
+        var resolved = EslintBinaryResolver.TryResolve(package);
+
+        Assert.Equal(EslintResolutionSource.ProjectLocal, resolved!.Source);
+        Assert.Equal(rootBin, resolved.Executable);
+        Assert.Empty(resolved.PrefixArguments);
+        Assert.True(EslintBinaryResolver.IsAvailable(package));
     }
 
     [Fact]
-    public void Pnpm_Marker_Without_Pnpm_On_PATH_Falls_Through()
+    public void The_Packages_Own_ESLint_Beats_The_Workspace_Roots()
     {
-        var project = MakeProject("pnpm-no-binary");
-        File.WriteAllText(Path.Combine(project, "pnpm-lock.yaml"), "lockfileVersion: '6.0'");
+        PutLocalEslint(MakeProject("workspace-both"));
+        var package = MakeProject(Path.Combine("workspace-both", "packages", "web"));
+        var packageBin = PutLocalEslint(package);
 
-        // PATH points to an empty directory — no pnpm, no eslint
-        var pathStub = MakeProject("path-stub-empty");
-        Environment.SetEnvironmentVariable("PATH", pathStub);
-
-        var resolved = EslintBinaryResolver.TryResolve(project);
-        // Falls through to null (no global eslint either)
-        Assert.Null(resolved);
+        Assert.Equal(packageBin, EslintBinaryResolver.TryResolve(package)!.Executable);
     }
 
-    // ---- npm exec resolution ----
+    // ---- Lockfile without ESLint (#18): a package manager is not an installed ESLint ----
 
-    [Fact]
-    public void Resolves_Npm_Exec_When_package_lock_And_npm_On_PATH()
+    [Theory]
+    [InlineData("package-lock.json", "npm")]
+    [InlineData("pnpm-lock.yaml", "pnpm")]
+    [InlineData("pnpm-workspace.yaml", "pnpm")]
+    public void Lockfile_And_Package_Manager_Without_ESLint_Resolve_Nothing(string lockfile, string packageManager)
     {
-        var project = MakeProject("npm-project");
-        File.WriteAllText(Path.Combine(project, "package-lock.json"), "{}");
+        var project = MakeProject("lockfile-only");
+        File.WriteAllText(Path.Combine(project, "package.json"), "{\"devDependencies\":{\"eslint\":\"^9.0.0\"}}");
+        File.WriteAllText(Path.Combine(project, lockfile), "{}");
 
-        var pathStub = MakeProject("path-stub-npm");
-        var npmBin = PutExecutable(pathStub, NpmName);
+        var pathStub = MakeProject("path-stub-manager");
+        PutExecutable(pathStub, packageManager == "npm" ? NpmName : PnpmName);
         Environment.SetEnvironmentVariable("PATH", pathStub);
 
-        var resolved = EslintBinaryResolver.TryResolve(project);
-
-        Assert.NotNull(resolved);
-        Assert.Equal(EslintResolutionSource.Npm, resolved!.Source);
-        Assert.Equal(npmBin, resolved.Executable);
-        Assert.Equal(new[] { "exec", "eslint", "--" }, resolved.PrefixArguments.ToArray());
+        Assert.Null(EslintBinaryResolver.TryResolve(project));
+        Assert.False(EslintBinaryResolver.IsAvailable(project));
+        Assert.Throws<InvalidOperationException>(() => Eslint.Scan(s => s.SetWorkingDirectory(project).AddTarget("src")));
     }
 
-    [Fact]
-    public void Pnpm_Beats_Npm_When_Both_Markers_Present()
+    [Theory]
+    [InlineData("package-lock.json", "npm")]
+    [InlineData("pnpm-lock.yaml", "pnpm")]
+    public void Lockfile_With_Global_ESLint_Resolves_Global(string lockfile, string packageManager)
     {
-        // Mixed project (legacy lockfiles): pnpm marker takes precedence.
-        var project = MakeProject("pnpm-and-npm");
-        File.WriteAllText(Path.Combine(project, "pnpm-lock.yaml"), "lockfileVersion: '6.0'");
-        File.WriteAllText(Path.Combine(project, "package-lock.json"), "{}");
+        var project = MakeProject("lockfile-and-global");
+        File.WriteAllText(Path.Combine(project, lockfile), "{}");
 
-        var pathStub = MakeProject("path-stub-both");
-        PutExecutable(pathStub, PnpmName);
-        PutExecutable(pathStub, NpmName);
+        var pathStub = MakeProject("path-stub-manager-and-eslint");
+        PutExecutable(pathStub, packageManager == "npm" ? NpmName : PnpmName);
+        var globalBin = PutExecutable(pathStub, BinaryName);
         Environment.SetEnvironmentVariable("PATH", pathStub);
 
         var resolved = EslintBinaryResolver.TryResolve(project);
-        Assert.Equal(EslintResolutionSource.Pnpm, resolved!.Source);
+
+        Assert.Equal(EslintResolutionSource.Global, resolved!.Source);
+        Assert.Equal(globalBin, resolved.Executable);
+        Assert.Empty(resolved.PrefixArguments);
+    }
+
+    // Beside eslint.cmd, npm writes a shell script named eslint, which Windows cannot start.
+    [Fact]
+    public void Windows_Needs_The_Cmd_Shim()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var project = MakeProject("shell-shim-only");
+        Directory.CreateDirectory(Path.Combine(project, "node_modules", ".bin"));
+        File.WriteAllText(Path.Combine(project, "node_modules", ".bin", "eslint"), "#!/bin/sh");
+        Environment.SetEnvironmentVariable("PATH", MakeProject("path-stub-no-eslint"));
+
+        Assert.Null(EslintBinaryResolver.TryResolve(project));
+        File.WriteAllText(Path.Combine(project, "node_modules", ".bin", "eslint.cmd"), "@echo off");
+        Assert.EndsWith("eslint.cmd", EslintBinaryResolver.TryResolve(project)!.Executable);
     }
 
     // ---- Global PATH resolution ----

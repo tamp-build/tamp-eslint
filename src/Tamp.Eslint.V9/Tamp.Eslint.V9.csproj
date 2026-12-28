@@ -8,7 +8,7 @@
 
   <PropertyGroup Label="Package">
     <PackageId>Tamp.Eslint.V9</PackageId>
-    <Description>Tamp CommandPlan wrapper for the ESLint v9 CLI — pattern + style + best-practice linter for TypeScript and JavaScript. Emits SARIF via @microsoft/eslint-formatter-sarif for the Tamp.Sarif ingest chain. Includes smart binary resolution: project-local node_modules/.bin/eslint → pnpm exec eslint → npm exec eslint → global PATH → pre-flight skip via EslintBinaryResolver.IsAvailable.</Description>
+    <Description>Tamp CommandPlan wrapper for the ESLint v9 CLI — pattern + style + best-practice linter for TypeScript and JavaScript. Emits SARIF via @microsoft/eslint-formatter-sarif for the Tamp.Sarif ingest chain. Includes smart binary resolution: project-local node_modules/.bin/eslint (also at a workspace root above) → global PATH → pre-flight skip via EslintBinaryResolver.IsAvailable.</Description>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <IsPackable>true</IsPackable>
   </PropertyGroup>

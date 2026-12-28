@@ -192,14 +192,14 @@ public sealed class EslintTests
         var binary = new EslintBinaryResolution
         {
             Executable = "/usr/local/bin/pnpm",
-            PrefixArguments = new[] { "exec", "eslint", "--" },
+            PrefixArguments = new[] { "exec", "eslint" },
             Source = EslintResolutionSource.Pnpm,
         };
 
         var plan = Eslint.Scan(s => s.SetBinary(binary).AddTarget("src").SetSarif().SetOutputFile("out.sarif"));
 
         Assert.Equal("/usr/local/bin/pnpm", plan.Executable);
-        Assert.Equal(new[] { "exec", "eslint", "--" }, plan.Arguments.Take(3).ToArray());
+        Assert.Equal(new[] { "exec", "eslint" }, plan.Arguments.Take(2).ToArray());
         // SARIF format follows the prefix, then targets at the end.
         Assert.Contains("--format", plan.Arguments);
         Assert.Equal("src", plan.Arguments[^1]);

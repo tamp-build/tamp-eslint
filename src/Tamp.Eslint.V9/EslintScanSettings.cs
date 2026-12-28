@@ -93,7 +93,7 @@ public abstract class EslintSettingsBase
         var resolution = Binary
             ?? EslintBinaryResolver.TryResolve(WorkingDirectory ?? Directory.GetCurrentDirectory())
             ?? throw new InvalidOperationException(
-                "ESLint not found via project-local / pnpm / npm / global resolution. " +
+                "ESLint not found in node_modules/.bin of the working directory or a directory above it, or on PATH. " +
                 "Install via `npm i -D eslint` (or pnpm equivalent), or pre-flight with " +
                 "EslintBinaryResolver.IsAvailable(workingDirectory) and skip the scan target when false.");
 

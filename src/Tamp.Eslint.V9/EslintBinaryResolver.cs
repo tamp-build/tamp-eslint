@@ -7,22 +7,22 @@ namespace Tamp.Eslint.V9;
 public enum EslintResolutionSource
 {
     /// <summary>
-    /// Project-local install: <c>{workingDirectory}/node_modules/.bin/eslint</c>
-    /// (or <c>eslint.cmd</c> on Windows). Preferred because the project's exact
-    /// pinned ESLint + plugin versions run.
+    /// Project-local install: <c>node_modules/.bin/eslint</c> (<c>eslint.cmd</c> on Windows)
+    /// in the working directory or the nearest directory above it that has one, such as the
+    /// root of a hoisted workspace. Preferred because the project's exact pinned ESLint +
+    /// plugin versions run.
     /// </summary>
     ProjectLocal,
 
     /// <summary>
-    /// pnpm exec: <c>pnpm exec eslint -- ...</c>. Used when a pnpm workspace marker
-    /// (<c>pnpm-lock.yaml</c> or <c>pnpm-workspace.yaml</c>) is present at the working
-    /// directory but <c>node_modules/.bin/eslint</c> hasn't been materialized yet.
+    /// Run through <c>pnpm exec</c>. Not produced by <see cref="EslintBinaryResolver"/> since 0.3.0;
+    /// kept for resolutions built by hand.
     /// </summary>
     Pnpm,
 
     /// <summary>
-    /// npm exec: <c>npm exec eslint -- ...</c>. Used when <c>package-lock.json</c>
-    /// is present at the working directory.
+    /// Run through <c>npm exec</c>. Not produced by <see cref="EslintBinaryResolver"/> since 0.3.0;
+    /// kept for resolutions built by hand.
     /// </summary>
     Npm,
 
@@ -35,8 +35,8 @@ public enum EslintResolutionSource
 
 /// <summary>
 /// A resolved ESLint invocation: the executable to spawn plus any prefix arguments
-/// (e.g. <c>exec eslint --</c> for the pnpm/npm exec fallbacks). The wrapper threads
-/// these into <see cref="CommandPlan.Arguments"/> before the per-scan flags.
+/// (e.g. <c>exec eslint</c> for <c>pnpm</c>). The wrapper threads these into
+/// <see cref="CommandPlan.Arguments"/> before the per-scan flags.
 /// </summary>
 /// <remarks>
 /// Constructed by <see cref="EslintBinaryResolver.TryResolve"/>, or hand-built by
@@ -49,9 +49,14 @@ public sealed record EslintBinaryResolution
 
     /// <summary>
     /// Arguments to emit BEFORE the per-scan flags. Empty for direct invocations
-    /// (project-local, global). Non-empty for indirect invocations (pnpm/npm exec
-    /// need <c>["exec", "eslint", "--"]</c>).
+    /// (project-local, global).
     /// </summary>
+    /// <remarks>
+    /// For a hand-built indirect invocation: <c>pnpm</c> takes <c>["exec", "eslint"]</c>, with no
+    /// <c>--</c>, which it would pass on and which makes ESLint read every flag as a file name.
+    /// <c>npm</c> takes <c>["exec", "--no", "--", "eslint"]</c>; without <c>--no</c> it downloads
+    /// the latest ESLint when the project has none. Even with it, npm runs a copy left in its cache.
+    /// </remarks>
     public IReadOnlyList<string> PrefixArguments { get; init; } = Array.Empty<string>();
 
     /// <summary>How this resolution was produced.</summary>
@@ -61,9 +66,7 @@ public sealed record EslintBinaryResolution
 /// <summary>
 /// Locates the ESLint CLI for a given working directory. Resolution priority:
 /// <list type="number">
-///   <item>Project-local: <c>{workingDirectory}/node_modules/.bin/eslint</c>.</item>
-///   <item>pnpm exec: if <c>pnpm-lock.yaml</c> or <c>pnpm-workspace.yaml</c> exists at the working directory AND <c>pnpm</c> is on <c>PATH</c>.</item>
-///   <item>npm exec: if <c>package-lock.json</c> exists at the working directory AND <c>npm</c> is on <c>PATH</c>.</item>
+///   <item>Project-local: <c>node_modules/.bin/eslint</c> in the working directory, then in each directory above it.</item>
 ///   <item>Global <c>eslint</c> on <c>PATH</c>.</item>
 ///   <item>null — adopter should skip the scan target (see <see cref="IsAvailable"/>).</item>
 /// </list>
@@ -73,6 +76,10 @@ public sealed record EslintBinaryResolution
 /// time when no <see cref="EslintBinaryResolution"/> is set. Adopters who want to
 /// pre-flight (and skip the scan target cleanly when ESLint isn't installed) call
 /// <see cref="IsAvailable"/> before invoking the wrapper.
+/// <para>
+/// Only an installed binary resolves. A lockfile does not show that ESLint is installed, or even a
+/// dependency, and <c>npm exec</c> downloads what it does not find, so neither is used as a fallback.
+/// </para>
 /// </remarks>
 public static class EslintBinaryResolver
 {
@@ -85,49 +92,22 @@ public static class EslintBinaryResolver
         if (string.IsNullOrEmpty(workingDirectory))
             throw new ArgumentException("workingDirectory is required.", nameof(workingDirectory));
 
-        // 1. Project-local node_modules/.bin/eslint
-        var localBin = Path.Combine(workingDirectory, "node_modules", ".bin", LocalBinName);
-        if (File.Exists(localBin))
+        // 1. Project-local node_modules/.bin/eslint, here or above: a hoisted workspace has it at its root
+        for (var dir = new DirectoryInfo(workingDirectory); dir is not null; dir = dir.Parent)
         {
-            return new EslintBinaryResolution
-            {
-                Executable = localBin,
-                Source = EslintResolutionSource.ProjectLocal,
-            };
-        }
-
-        // 2. pnpm exec — pnpm workspace marker present + pnpm on PATH
-        if (HasPnpmWorkspaceMarker(workingDirectory))
-        {
-            var pnpm = ResolveOnPath("pnpm") ?? ResolveOnPath("pnpm.cmd");
-            if (pnpm is not null)
+            var localBin = Path.Combine(dir.FullName, "node_modules", ".bin", BinName);
+            if (File.Exists(localBin))
             {
                 return new EslintBinaryResolution
                 {
-                    Executable = pnpm,
-                    PrefixArguments = new[] { "exec", "eslint", "--" },
-                    Source = EslintResolutionSource.Pnpm,
+                    Executable = localBin,
+                    Source = EslintResolutionSource.ProjectLocal,
                 };
             }
         }
 
-        // 3. npm exec — package-lock.json present + npm on PATH
-        if (File.Exists(Path.Combine(workingDirectory, "package-lock.json")))
-        {
-            var npm = ResolveOnPath("npm") ?? ResolveOnPath("npm.cmd");
-            if (npm is not null)
-            {
-                return new EslintBinaryResolution
-                {
-                    Executable = npm,
-                    PrefixArguments = new[] { "exec", "eslint", "--" },
-                    Source = EslintResolutionSource.Npm,
-                };
-            }
-        }
-
-        // 4. Global eslint on PATH
-        var global = ResolveOnPath(GlobalBinName);
+        // 2. Global eslint on PATH
+        var global = ResolveOnPath(BinName);
         if (global is not null)
         {
             return new EslintBinaryResolution
@@ -141,7 +121,8 @@ public static class EslintBinaryResolver
     }
 
     /// <summary>
-    /// True when <see cref="TryResolve"/> finds an ESLint install for <paramref name="workingDirectory"/>.
+    /// True when ESLint is installed: in <c>node_modules/.bin</c> of <paramref name="workingDirectory"/>
+    /// or a directory above it, or on <c>PATH</c>.
     /// Use this to pre-flight a security-pipeline target and skip cleanly when ESLint isn't installed.
     /// </summary>
     /// <example>
@@ -161,12 +142,7 @@ public static class EslintBinaryResolver
     /// </example>
     public static bool IsAvailable(string workingDirectory) => TryResolve(workingDirectory) is not null;
 
-    private static string LocalBinName => OperatingSystem.IsWindows() ? "eslint.cmd" : "eslint";
-    private static string GlobalBinName => OperatingSystem.IsWindows() ? "eslint.cmd" : "eslint";
-
-    private static bool HasPnpmWorkspaceMarker(string workingDirectory) =>
-        File.Exists(Path.Combine(workingDirectory, "pnpm-lock.yaml")) ||
-        File.Exists(Path.Combine(workingDirectory, "pnpm-workspace.yaml"));
+    private static string BinName => OperatingSystem.IsWindows() ? "eslint.cmd" : "eslint";
 
     private static string? ResolveOnPath(string binary)
     {
